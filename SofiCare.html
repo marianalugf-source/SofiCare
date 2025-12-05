@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SofiCare - Asistente de Salud Femenina</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide icons are commonly used in React, using inline SVGs for compatibility -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .app-container {
+            max-width: 448px; /* Equivalent to md:max-w-md */
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            margin: 0 auto;
+            background-color: #f8fafc; /* slate-50 */
+            box-shadow: 0 0 20px rgba(0,0,0,0.1);
+        }
+        .content-area {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding-bottom: 88px; /* Space for the fixed nav bar */
+        }
+        .animate-fade-in {
+          animation: fadeIn 0.5s ease-out;
+        }
+        @keyframes fadeIn {
+          from { opacity: 0; transform: translateY(10px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        /* Custom scrollbar for aesthetics */
+        .content-area::-webkit-scrollbar {
+            width: 5px;
+        }
+        .content-area::-webkit-scrollbar-thumb {
+            background-color: #fecaca; /* rose-200 */
+            border-radius: 10px;
+        }
+
+        /* Breathing Animation for Wellness Zone */
+        .breathing-box {
+          transition: all 4000ms ease-in-out; /* 4 seconds for inhale/exhale */
+        }
+        .breathing-active-in {
+          transform: scale(1.1);
+          background-color: #ccfbf1; /* teal-50 */
+        }
+        .breathing-active-out {
+          transform: scale(0.9);
+          background-color: #ffffff;
+        }
+        .pulsing {
+            animation: pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: .5; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100">
+
+    <div id="app" class="app-container">
+        <!-- Contenido se renderizará aquí -->
+    </div>
+    
+    <!-- Emergency Modal Container -->
+    <div id="emergency-modal-container"></div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // --- ESTADO GLOBAL (Simula useState) ---
+        let state = {
+            currentTab: 'home',
+            isOnboarded: false,
+            isLoading: true, // <-- NUEVO: Estado de carga inicial para evitar el flicker
+            userData: null,
+            showSOS: false,
+            chatMessages: [{ id: 1, text: "Hola, soy Sofi. Estoy aquí para escucharte, sin juzgarte y con total confidencialidad. ¿Cómo te sientes hoy?", sender: 'bot' }],
+            chatInput: '',
+            isTyping: false,
+            // Dashboard states (simulating persistent state)
+            mood: 3,
+            worryLevel: 20,
+            symptoms: [],
+            // Onboarding states
+            onboardingData: { name: '', age: '', lastPeriod: '', cycleLength: 28 },
+            onboardingStep: 1,
+            // Wellness state
+            breathingActive: false 
+        };
+
+        // Variable global para controlar el intervalo de respiración (CRÍTICO para la corrección)
+        let breathingInterval = null; 
+
+
+        // --- FUNCIONES UTILITARIAS ---
+
+        // Función para actualizar el estado y renderizar la aplicación
+        function setState(newState) {
+            // FIX: Limpieza de interval si se cambia de pestaña
+            if (newState.currentTab && newState.currentTab !== state.currentTab) {
+                 if (breathingInterval) {
+                    clearInterval(breathingInterval);
+                    breathingInterval = null;
+                    // Asegura que el estado refleja el borrado del intervalo
+                    if (state.breathingActive) newState.breathingActive = false; 
+                }
+            }
+            
+            Object.assign(state, newState);
+            renderApp(); // Renderiza en cada cambio de estado
+        }
+
+        // Iconos SVG (simulando Lucide)
+        const Icon = (name, size = 24, className = '') => {
+            const icons = {
+                Heart: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`,
+                MessageCircle: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="m3 21 1.9-5.7a8.5 8.5 0 1 1 3.8 3.8L3 21Z"/></svg>`,
+                BookOpen: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+                Smile: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>`,
+                Calendar: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>`,
+                Wind: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M17.7 7.7a2.5 2.5 0 1 1 2.8 2.8H18"/><path d="M6.3 16.3a2.5 2.5 0 1 1-2.8-2.8H6"/><path d="M12 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/><path d="M13 3l.7 2.4-1.4 1.4-2.4-.7c-.7-2-.8-4.2-1.3-6.1"/></svg>`,
+                ShieldAlert: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
+                Phone: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-3.67-4.14 19.5 19.5 0 0 1-4.14-3.67A19.79 19.79 0 0 1 2 4.18 2 2 0 0 1 4.08 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`,
+                Send: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="m22 2-7 19-3-8-8-3 19-7z"/></svg>`,
+                Info: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+                Droplet: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><path d="m12 21-8-8a5 5 0 1 1 7-7h2a5 5 0 1 1 7 7l-8 8z"/></path></svg>`,
+                Sun: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.44 1.44"/><path d="m17.67 17.67 1.44 1.44"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.44 1.44"/><path d="m19.07 4.93-1.44 1.44"/></svg>`,
+            };
+            return icons[name] || '';
+        };
+        
+        // --- ONBOARDING ACTIONS (Funciones globales para los handlers 'oninput' y 'onclick') ---
+
+        function updateOnboardingData(key, value) {
+            // Validación simple para edad
+            if (key === 'age') {
+                const numValue = parseInt(value);
+                // Permite solo números mayores o iguales a 1
+                if (numValue < 1 || isNaN(numValue)) {
+                    value = ''; 
+                } else {
+                    value = numValue;
+                }
+            }
+            setState({ onboardingData: { ...state.onboardingData, [key]: value } });
+        }
+
+        function nextStep() {
+            // Validación antes de pasar al siguiente paso
+            if (state.onboardingData.name && state.onboardingData.age) {
+                setState({ onboardingStep: state.onboardingStep + 1 });
+            } else {
+                console.error("Faltan datos de nombre o edad.");
+            }
+        }
+        
+        function completeOnboarding() {
+            const finalData = state.onboardingData;
+            // Solo se completa si hay una fecha de último período
+            if (finalData.lastPeriod) {
+                setState({ userData: finalData, isOnboarded: true, onboardingStep: 1 });
+                localStorage.setItem('sofiUser', JSON.stringify(finalData));
+            } else {
+                console.error("Falta la fecha del último período.");
+            }
+        }
+        
+        // --- WELLNESS ACTIONS (Refactorizada para robustez) ---
+
+        function toggleBreathing() {
+            const isActive = !state.breathingActive;
+            
+            // 1. Limpia cualquier intervalo existente antes de la actualización del estado
+            if (breathingInterval) {
+                clearInterval(breathingInterval);
+                breathingInterval = null;
+            }
+
+            // 2. Actualiza el estado y dispara el re-renderizado
+            setState({ breathingActive: isActive });
+
+            if (isActive) {
+                // 3. Espera un momento para que renderApp() reconstruya el DOM
+                setTimeout(() => {
+                    const cycle = () => {
+                        const breathText = document.getElementById('breath-text');
+                        const breathingBox = document.getElementById('breathing-box');
+
+                        // CRITICAL GUARD: Detiene el ciclo si los elementos del DOM ya no existen (por ejemplo, al cambiar de pestaña)
+                        if (!breathText || !breathingBox || !state.breathingActive) {
+                            if (breathingInterval) clearInterval(breathingInterval);
+                            return;
+                        }
+                        
+                        // STEP 1: INHALA (4s)
+                        breathText.textContent = "Inhala (4s)";
+                        breathingBox.classList.add('breathing-active-in');
+                        breathingBox.classList.remove('breathing-active-out');
+                        
+                        setTimeout(() => {
+                            if (!document.getElementById('breath-text') || !state.breathingActive) return;
+
+                            // STEP 2: SOSTÉN (2s) - Limpia ambas clases para ir al estado neutral (transition to scale(1.0))
+                            breathText.textContent = "Sostén (2s)";
+                            breathingBox.classList.remove('breathing-active-in');
+                            breathingBox.classList.remove('breathing-active-out');
+                            
+                            setTimeout(() => {
+                                if (!document.getElementById('breath-text') || !state.breathingActive) return;
+
+                                // STEP 3: EXHALA (4s)
+                                breathText.textContent = "Exhala (4s)";
+                                breathingBox.classList.add('breathing-active-out');
+
+                            }, 2000); // Duración de SOSTÉN
+                            
+                        }, 4000); // Duración de INHALAR
+
+                    };
+                    
+                    cycle(); // Llamada inicial
+                    breathingInterval = setInterval(cycle, 10000); // Repite el ciclo completo (4s+2s+4s)
+                }, 50);
+            }
+        }
+
+
+        // --- DASHBOARD ACTIONS ---
+
+        function toggleSymptom(sym) {
+            const newSymptoms = state.symptoms.includes(sym) 
+                ? state.symptoms.filter(s => s !== sym) 
+                : [...state.symptoms, sym];
+            setState({ symptoms: newSymptoms });
+        }
+
+        // --- RENDERIZACIÓN DE MODALES ---
+
+        function renderSOSButton() {
+            const existingBtn = document.querySelector('#app > button');
+            if (existingBtn) {
+                existingBtn.remove();
+            }
+            if (state.isOnboarded) {
+                const btn = document.createElement('button');
+                btn.className = "fixed top-4 right-4 z-50 bg-rose-400 text-white px-4 py-2 rounded-full shadow-lg font-bold flex items-center gap-2 hover:bg-rose-500 transition-colors";
+                btn.innerHTML = `${Icon('ShieldAlert', 18)} Ayuda`;
+                btn.onclick = () => setState({ showSOS: true });
+                document.getElementById('app').appendChild(btn);
+            }
+        }
+
+        function renderEmergencyModal() {
+            const container = document.getElementById('emergency-modal-container');
+            container.innerHTML = '';
+            
+            if (!state.showSOS) return;
+
+            container.innerHTML = `
+                <div class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in">
+                    <div class="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+                        <div class="text-center mb-6">
+                            <div class="w-16 h-16 bg-rose-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                ${Icon('ShieldAlert', 32, 'text-rose-500')}
+                            </div>
+                            <h2 class="text-2xl font-bold text-slate-800">Ayuda Profesional</h2>
+                            <p class="text-slate-500 mt-2">No estás sola. Si sientes dolor intenso, fiebre o miedo, contacta a profesionales.</p>
+                        </div>
+                        
+                        <div class="space-y-3">
+                            <a href="tel:911" class="w-full bg-rose-500 text-white p-4 rounded-xl flex items-center justify-between font-semibold shadow-md hover:bg-rose-600">
+                                <span>Línea de Emergencia Salud</span>
+                                ${Icon('Phone', 20)}
+                            </a>
+                            <a href="tel:911" class="w-full bg-indigo-500 text-white p-4 rounded-xl flex items-center justify-between font-semibold shadow-md hover:bg-indigo-600">
+                                <span>Chat de Orientación Segura</span>
+                                ${Icon('MessageCircle', 20)}
+                            </a>
+                            <div class="bg-slate-50 p-4 rounded-xl text-sm text-slate-600 border border-slate-200">
+                                <strong>Señales de alerta médica:</strong>
+                                <ul class="list-disc pl-4 mt-2 space-y-1">
+                                    <li>Fiebre alta (más de 38°C)</li>
+                                    <li>Dolor abdominal insoportable</li>
+                                    <li>Hemorragia excesiva (llenar 2 toallas en 1 hora)</li>
+                                    <li>Desmayos o pérdida de conciencia</li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        <button onclick="setState({ showSOS: false })" class="mt-6 w-full py-3 text-slate-500 font-medium hover:text-slate-800">
+                            Cerrar ventana
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        // --- CHAT ASSISTANT (Componente con IA) ---
+
+        function scrollToBottom() {
+            const chatBox = document.getElementById('chat-messages-container');
+            if (chatBox) {
+                chatBox.scrollTop = chatBox.scrollHeight;
+            }
+        }
+
+        async function handleSend() {
+            if (!state.chatInput.trim() || state.isTyping) return;
+            
+            const userText = state.chatInput;
+            const userMsg = { id: Date.now(), text: userText, sender: 'user' };
+            
+            setState({
+                chatMessages: [...state.chatMessages, userMsg],
+                chatInput: '',
+                isTyping: true
+            });
+
+            // Re-render chat to show user message immediately
+            renderChatAssistant();
+            scrollToBottom();
+
+            try {
+                // IMPORTANT: In a real app, this API key would be secured server-side.
+                const apiKey = ""; 
+                
+                // Instrucciones de seguridad y personalidad para la IA
+                const systemPrompt = `Actúa como Sofi, una asistente virtual psicológica y maternal para una app de salud femenina llamada SofiCare.
+                Tu tono es: Cálido, empático, protector, suave y seguro. Eres como una hermana mayor sabia o una consejera amable.
+                
+                TUS REGLAS DE ORO (SEGURIDAD):
+                1. OBJETIVO PRINCIPAL: Contención emocional y prevención de daños.
+                2. ABORTO CASERO: Si la usuaria menciona objetos, golpes, o remedios caseros para interrumpir un embarazo, ADVIERTE INMEDIATAMENTE sobre los riesgos mortales (sepsis, hemorragia interna, infertilidad) pero con mucho cariño, sin regañar. Ejemplo: "Por favor no lo hagas, tu cuerpo es muy valioso y eso podría lastimarte gravemente..."
+                3. MÉDICO: Nunca des diagnósticos. Si hay dolor, fiebre o sangrado, insiste en ir a urgencias.
+                4. NO JUZGAR: Valida siempre sus sentimientos (miedo, angustia, soledad) antes de dar consejos.
+                5. RESPUESTAS: Sé breve (máximo 3 párrafos cortos), usa emojis suaves (🌸, 💜, ✨) y lenguaje simple.`;
+
+                // FIX: Usando concatenación de cadenas simple para evitar el SyntaxError (ya corregido)
+                const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=" + apiKey;
+
+                const response = await fetch(
+                    apiUrl,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: userText }] }],
+                            systemInstruction: { parts: [{ text: systemPrompt }] }
+                        })
+                    }
+                );
+
+                const data = await response.json();
+                const botResponse = data.candidates?.[0]?.content?.parts?.[0]?.text || "Lo siento, mi conexión falló un momento, pero aquí estoy contigo. ¿Me lo repites?";
+                
+                setState({
+                    chatMessages: [...state.chatMessages, { id: Date.now() + 1, text: botResponse, sender: 'bot' }],
+                });
+
+            } catch (error) {
+                console.error("Error en chat:", error);
+                setState({
+                    chatMessages: [...state.chatMessages, { id: Date.now() + 1, text: "Estoy teniendo un poco de dificultad para conectar, pero quiero que sepas que eres fuerte y valiente. Si es una emergencia, usa el botón de Ayuda.", sender: 'bot' }],
+                });
+            } finally {
+                setState({ isTyping: false });
+                scrollToBottom();
+            }
+        }
+
+        function renderChatAssistant() {
+            const messagesHTML = state.chatMessages.map(msg => `
+                <div class="flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[80%] p-4 rounded-2xl text-sm ${
+                        msg.sender === 'user' 
+                            ? 'bg-rose-400 text-white rounded-br-none' 
+                            : 'bg-white text-slate-700 shadow-sm rounded-bl-none border border-slate-100'
+                    }">
+                        ${msg.text}
+                    </div>
+                </div>
+            `).join('');
+
+            const typingIndicator = state.isTyping ? `
+                <div class="flex justify-start animate-pulse">
+                    <div class="bg-white text-slate-400 p-3 rounded-2xl rounded-bl-none border border-slate-100 text-xs italic flex items-center gap-2">
+                        <span>Sofi está escribiendo</span>
+                        <span class="flex gap-1">
+                            <span class="w-1 h-1 bg-slate-400 rounded-full animate-bounce"></span>
+                            <span class="w-1 h-1 bg-slate-400 rounded-full animate-bounce delay-100"></span>
+                            <span class="w-1 h-1 bg-slate-400 rounded-full animate-bounce delay-200"></span>
+                        </span>
+                    </div>
+                </div>
+            ` : '';
+
+            return `
+                <div class="flex flex-col h-full bg-slate-50">
+                    <!-- Header -->
+                    <div class="bg-white p-4 shadow-sm flex items-center gap-3">
+                        <div class="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center">
+                            ${Icon('Smile', 24, 'text-indigo-500')}
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-slate-800">Sofi Asistente</h3>
+                            <p class="text-xs text-green-500 flex items-center gap-1">
+                                <span class="w-2 h-2 bg-green-500 rounded-full"></span> En línea para ti
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Messages Container -->
+                    <div id="chat-messages-container" class="flex-1 overflow-y-auto p-4 space-y-4">
+                        ${messagesHTML}
+                        ${typingIndicator}
+                        <div id="messages-end-ref"></div>
+                    </div>
+
+                    <!-- Input Area -->
+                    <div class="p-4 bg-white border-t border-slate-100">
+                        <div class="flex gap-2">
+                            <input 
+                                type="text" 
+                                value="${state.chatInput}"
+                                oninput="setState({ chatInput: this.value })"
+                                onkeypress="if(event.key === 'Enter') handleSend()"
+                                placeholder="Escribe aquí..." 
+                                ${state.isTyping ? 'disabled' : ''}
+                                class="flex-1 bg-slate-50 border border-slate-200 rounded-full px-4 py-3 focus:outline-none focus:ring-2 focus:ring-rose-200 disabled:opacity-70"
+                            />
+                            <button 
+                                onclick="handleSend()"
+                                ${!state.chatInput.trim() || state.isTyping ? 'disabled' : ''}
+                                class="w-12 h-12 bg-rose-400 rounded-full flex items-center justify-center text-white hover:bg-rose-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                ${Icon('Send', 20)}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            // Call scrollToBottom after the content is injected by renderApp
+            setTimeout(scrollToBottom, 0); 
+        }
+
+        // --- DASHBOARD (Componente) ---
+
+        function renderDashboard() {
+            const user = state.userData;
+            const commonSymptoms = ["Dolor de cabeza", "Cólicos", "Cansancio", "Ansiedad", "Sensibilidad", "Insomnio"];
+
+            const symptomsButtons = commonSymptoms.map(sym => `
+                <button
+                    onclick="toggleSymptom('${sym}')"
+                    class="px-3 py-1.5 rounded-full text-xs font-medium transition-colors border 
+                        ${state.symptoms.includes(sym) 
+                            ? 'bg-rose-100 text-rose-600 border-rose-200' 
+                            : 'bg-white text-slate-500 border-slate-200 hover:border-rose-200'
+                        }"
+                >
+                    ${sym}
+                </button>
+            `).join('');
+
+            return `
+                <div class="p-4 space-y-6 animate-fade-in">
+                    <!-- Header -->
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <h1 class="text-2xl font-bold text-slate-800">Hola, ${user.name}</h1>
+                            <p class="text-slate-500 text-sm">Hoy es un buen día para cuidarte.</p>
+                        </div>
+                        <div class="w-10 h-10 bg-rose-100 rounded-full flex items-center justify-center text-rose-500">
+                            ${Icon('Calendar', 20)}
+                        </div>
+                    </div>
+
+                    <!-- Cycle Card -->
+                    <div class="bg-gradient-to-r from-indigo-400 to-purple-400 rounded-3xl p-6 text-white shadow-lg relative overflow-hidden">
+                        <div class="absolute top-0 right-0 w-32 h-32 bg-white opacity-10 rounded-full transform translate-x-10 -translate-y-10"></div>
+                        <h3 class="text-indigo-100 font-medium mb-1">Tu Ciclo Actual</h3>
+                        <div class="flex items-end gap-2">
+                            <span class="text-5xl font-bold">Día 12</span>
+                            <span class="text-indigo-100 mb-2">/ fase folicular</span>
+                        </div>
+                        <p class="mt-4 text-sm opacity-90 flex items-center gap-2">
+                            ${Icon('Info', 14)}
+                            Es normal sentir más energía en esta fase.
+                        </p>
+                    </div>
+
+                    <!-- Daily Check-in -->
+                    <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-100">
+                        <h3 class="font-bold text-slate-700 mb-4">¿Cómo te sientes hoy?</h3>
+                        
+                        <!-- Mood Slider -->
+                        <div class="flex justify-between mb-2 px-2">
+                            <span class="text-2xl cursor-pointer transition-all" onclick="setState({mood: 1})" style="filter: grayscale(${state.mood === 1 ? '0' : '100%'});">😢</span>
+                            <span class="text-2xl cursor-pointer transition-all" onclick="setState({mood: 2})" style="filter: grayscale(${state.mood === 2 ? '0' : '100%'});">😕</span>
+                            <span class="text-2xl cursor-pointer transition-all" onclick="setState({mood: 3})" style="filter: grayscale(${state.mood === 3 ? '0' : '100%'});">😐</span>
+                            <span class="text-2xl cursor-pointer transition-all" onclick="setState({mood: 4})" style="filter: grayscale(${state.mood === 4 ? '0' : '100%'});">🙂</span>
+                            <span class="text-2xl cursor-pointer transition-all" onclick="setState({mood: 5})" style="filter: grayscale(${state.mood === 5 ? '0' : '100%'});">🥰</span>
+                        </div>
+                        <input 
+                            type="range" 
+                            min="1" 
+                            max="5" 
+                            value="${state.mood}" 
+                            oninput="setState({mood: parseInt(this.value)})"
+                            class="w-full accent-rose-400 mb-6"
+                        />
+
+                        <!-- Worry Level -->
+                        <label class="text-xs font-bold text-slate-400 uppercase block mb-2">Nivel de preocupación</label>
+                        <div class="flex items-center gap-4 mb-6">
+                            <span class="text-xs text-slate-400">Bajo</span>
+                            <div class="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                <div 
+                                class="h-full rounded-full transition-all duration-500 ${state.worryLevel > 70 ? 'bg-red-400' : 'bg-green-400'}" 
+                                style="width: ${state.worryLevel}%;"
+                                ></div>
+                            </div>
+                            <span class="text-xs text-slate-400">Alto</span>
+                        </div>
+                        <input 
+                            type="range" 
+                            min="0" 
+                            max="100" 
+                            value="${state.worryLevel}" 
+                            oninput="setState({worryLevel: parseInt(this.value)})"
+                            class="w-full accent-rose-400 mb-6"
+                        />
+
+                        <!-- Symptoms -->
+                        <label class="text-xs font-bold text-slate-400 uppercase block mb-3">Síntomas</label>
+                        <div class="flex flex-wrap gap-2">
+                            ${symptomsButtons}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        // --- EDUCATION HUB (Componente) ---
+
+        function renderEducationHub() {
+            const activeTab = state.activeEduTab || 'cycle';
+
+            const cycleContent = `
+                <div class="space-y-4">
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-50 flex items-start gap-4">
+                        <div class="p-3 bg-indigo-50 rounded-xl text-indigo-500 min-w-max">
+                            ${Icon('Sun', 24)}
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-slate-800">Las 4 Fases</h3>
+                            <p class="text-sm text-slate-500 mt-1">Menstruación, Folicular, Ovulación y Lútea. Entender tu cuerpo es poder.</p>
+                        </div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-50 flex items-start gap-4">
+                        <div class="p-3 bg-indigo-50 rounded-xl text-indigo-500 min-w-max">
+                            ${Icon('Droplet', 24)}
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-slate-800">¿Qué es un ciclo normal?</h3>
+                            <p class="text-sm text-slate-500 mt-1">Dura entre 21 y 35 días. El sangrado normal es de 2 a 7 días.</p>
+                        </div>
+                    </div>
+                    <div class="bg-purple-50 p-5 rounded-2xl border border-purple-100">
+                        <h3 class="font-bold text-purple-800 mb-2">Dato curioso</h3>
+                        <p class="text-sm text-purple-700">Tus niveles de energía cambian drásticamente según tus hormonas. ¡No eres tú, es tu química!</p>
+                    </div>
+                </div>
+            `;
+
+            const risksContent = `
+                <div class="space-y-4">
+                    <div class="bg-rose-50 p-5 rounded-2xl border border-rose-100">
+                        <h3 class="font-bold text-rose-800 flex items-center gap-2">
+                            ${Icon('ShieldAlert', 18)}
+                            ALERTA DE SEGURIDAD
+                        </h3>
+                        <p class="text-sm text-rose-800 mt-2 font-medium">
+                            Introducir objetos en el cuerpo o usar sustancias domésticas es extremadamente peligroso.
+                        </p>
+                    </div>
+
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="font-bold text-slate-800 mb-2">Riesgos Reales (No Mitos)</h3>
+                        <ul class="space-y-3">
+                            <li class="flex gap-3 items-start text-sm text-slate-600">
+                                <div class="w-1.5 h-1.5 bg-rose-400 rounded-full mt-1.5"></div>
+                                <span><strong>Infecciones graves (Sepsis):</strong> Los objetos caseros no son estériles. Pueden causar infecciones que ponen en riesgo tu vida en horas.</span>
+                            </li>
+                            <li class="flex gap-3 items-start text-sm text-slate-600">
+                                <div class="w-1.5 h-1.5 bg-rose-400 rounded-full mt-1.5"></div>
+                                <span><strong>Perforaciones y Hemorragias:</strong> El tejido interno es delicado. Un objeto puede perforar órganos y causar sangrado interno invisible.</span>
+                            </li>
+                            <li class="flex gap-3 items-start text-sm text-slate-600">
+                                <div class="w-1.5 h-1.5 bg-rose-400 rounded-full mt-1.5"></div>
+                                <span><strong>Toxicidad:</strong> Beber brebajes de hierbas o químicos caseros puede causar falla hepática o renal.</span>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-100">
+                        <h3 class="font-bold text-slate-800 mb-2">Mitos Frecuentes</h3>
+                        <div class="space-y-3">
+                            <div class="p-3 bg-slate-50 rounded-lg">
+                                <p class="text-xs font-bold text-red-500 uppercase">Falso</p>
+                                <p class="text-sm text-slate-700 italic">"Cargar cosas pesadas o golpearse el estómago funciona."</p>
+                                <p class="text-xs text-slate-500 mt-1 border-t border-slate-200 pt-1">Realidad: Solo causa traumatismos físicos, no interrumpe el embarazo y daña tus órganos.</p>
+                            </div>
+                            <div class="p-3 bg-slate-50 rounded-lg">
+                                <p class="text-xs font-bold text-red-500 uppercase">Falso</p>
+                                <p class="text-sm text-slate-700 italic">"Ciertas hierbas son naturales y seguras."</p>
+                                <p class="text-xs text-slate-500 mt-1 border-t border-slate-200 pt-1">Realidad: 'Natural' no significa seguro. Muchas plantas son tóxicas en dosis altas.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            return `
+                <div class="p-4 space-y-6 animate-fade-in">
+                    <h1 class="text-2xl font-bold text-slate-800 mb-4">Biblioteca Segura</h1>
+                    
+                    <!-- Tabs -->
+                    <div class="flex p-1 bg-slate-100 rounded-xl mb-6">
+                        <button 
+                            onclick="setState({ activeEduTab: 'cycle' })"
+                            class="flex-1 py-2 text-sm font-semibold rounded-lg transition-all ${activeTab === 'cycle' ? 'bg-white shadow text-indigo-600' : 'text-slate-500'}"
+                        >
+                            Ciclo Menstrual
+                        </button>
+                        <button 
+                            onclick="setState({ activeEduTab: 'risks' })"
+                            class="flex-1 py-2 text-sm font-semibold rounded-lg transition-all ${activeTab === 'risks' ? 'bg-white shadow text-rose-600' : 'text-slate-500'}"
+                        >
+                            Riesgos y Mitos
+                        </button>
+                    </div>
+
+                    ${activeTab === 'cycle' ? cycleContent : risksContent}
+                </div>
+            `;
+        }
+
+        // --- WELLNESS ZONE (Componente) ---
+
+        function renderWellnessZone() {
+            return `
+                <div class="p-4 space-y-6 animate-fade-in flex flex-col h-full">
+                    <h1 class="text-2xl font-bold text-slate-800">Zona de Calma</h1>
+
+                    <div class="flex-1 flex flex-col items-center justify-center space-y-8">
+                        <!-- Breathing Exercise -->
+                        <div class="relative">
+                            <div 
+                                id="breathing-box"
+                                class="breathing-box w-48 h-48 rounded-full flex items-center justify-center border-4 border-teal-200 shadow-xl ${state.breathingActive ? 'bg-white' : 'bg-white'}"
+                            >
+                                <span id="breath-text" class="text-2xl font-bold text-teal-600 ${state.breathingActive ? 'pulsing' : ''}">
+                                    ${state.breathingActive ? 'Inhala' : 'Iniciar'}
+                                </span>
+                            </div>
+                            <!-- Decorative rings -->
+                            ${state.breathingActive ? '<div class="absolute inset-0 rounded-full border-2 border-teal-100 animate-ping opacity-50"></div>' : ''}
+                        </div>
+
+                        <button 
+                            onclick="toggleBreathing()"
+                            class="bg-teal-500 text-white px-8 py-3 rounded-full font-medium shadow-md hover:bg-teal-600 transition-colors"
+                        >
+                            ${state.breathingActive ? "Detener Ejercicio" : "Comenzar Respiración"}
+                        </button>
+
+                        <!-- Quick Tools -->
+                        <div class="w-full grid grid-cols-2 gap-4 mt-8">
+                            <div class="bg-orange-50 p-4 rounded-2xl border border-orange-100 text-center cursor-pointer hover:bg-orange-100">
+                                <h3 class="font-bold text-orange-800 text-sm">Afirmación</h3>
+                                <p class="text-xs text-orange-600 mt-1">"Mi cuerpo es mi hogar y lo cuido."</p>
+                            </div>
+                            <div class="bg-blue-50 p-4 rounded-2xl border border-blue-100 text-center cursor-pointer hover:bg-blue-100">
+                                <h3 class="font-bold text-blue-800 text-sm">Grounding</h3>
+                                <p class="text-xs text-blue-600 mt-1">5 cosas que ves, 4 que tocas...</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        // --- ONBOARDING (Componente) ---
+        function renderOnboarding() {
+            const formData = state.onboardingData;
+            const step = state.onboardingStep;
+
+            const cycleOptions = [26, 27, 28, 29, 30, 31, 32].map(d => 
+                `<option value="${d}" ${formData.cycleLength === d ? 'selected' : ''}>${d} días</option>`
+            ).join('');
+
+            const step1 = `
+                <div class="space-y-4 animate-fade-in">
+                    <h1 class="text-2xl font-bold text-slate-800">Hola, soy Sofi</h1>
+                    <p class="text-slate-500">Tu espacio seguro de cuidado y salud.</p>
+                    <input 
+                        type="text" 
+                        placeholder="¿Cómo te gusta que te llamen?" 
+                        oninput="updateOnboardingData('name', this.value)"
+                        value="${formData.name}"
+                        autofocus
+                        class="w-full p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-200"
+                    />
+                    <input 
+                        type="number" 
+                        placeholder="Tu edad (mayor de 1)" 
+                        oninput="updateOnboardingData('age', this.value)"
+                        value="${formData.age}"
+                        min="1"
+                        class="w-full p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-200"
+                    />
+                    <button 
+                        onclick="nextStep()"
+                        ${!formData.name || !formData.age ? 'disabled' : ''}
+                        class="w-full bg-slate-800 text-white py-3 rounded-xl font-medium disabled:opacity-50 mt-4 hover:bg-slate-700 transition-colors"
+                    >
+                        Comenzar
+                    </button>
+                </div>
+            `;
+
+            const step2 = `
+                <div class="space-y-6 animate-fade-in">
+                    <h2 class="text-xl font-bold text-slate-800">Sobre tu ciclo</h2>
+                    <p class="text-slate-500 text-sm">Esto me ayuda a entender mejor tus cambios emocionales.</p>
+                    
+                    <div class="text-left space-y-2">
+                        <label class="text-xs font-bold text-slate-400 uppercase">Última menstruación</label>
+                        <input 
+                            type="date" 
+                            oninput="updateOnboardingData('lastPeriod', this.value)"
+                            value="${formData.lastPeriod}"
+                            class="w-full p-3 rounded-xl border border-slate-200"
+                        />
+                    </div>
+
+                    <div class="text-left space-y-2">
+                        <label class="text-xs font-bold text-slate-400 uppercase">Duración promedio (días)</label>
+                        <select 
+                            onchange="updateOnboardingData('cycleLength', parseInt(this.value))"
+                            class="w-full p-3 rounded-xl border border-slate-200"
+                        >
+                            ${cycleOptions}
+                        </select>
+                    </div>
+
+                    <button 
+                        onclick="completeOnboarding()"
+                        ${!formData.lastPeriod ? 'disabled' : ''}
+                        class="w-full bg-rose-400 hover:bg-rose-500 text-white py-3 rounded-xl font-medium mt-4 transition-colors disabled:opacity-50"
+                    >
+                        Entrar a SofiCare
+                    </button>
+                </div>
+            `;
+
+            return `
+                <div class="min-h-screen bg-gradient-to-br from-rose-50 to-indigo-50 flex flex-col items-center justify-center p-6 text-center">
+                    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl p-8">
+                        <div class="mb-6 flex justify-center">
+                            <div class="w-16 h-16 bg-gradient-to-tr from-rose-300 to-indigo-300 rounded-full flex items-center justify-center text-white">
+                                ${Icon('Heart', 32, 'fill-white')}
+                            </div>
+                        </div>
+                        
+                        ${step === 1 ? step1 : step2}
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- NAVEGACIÓN ---
+
+        function renderNavBar() {
+            const tabs = [
+                { id: 'home', icon: 'Calendar', label: 'Inicio', color: 'rose' },
+                { id: 'chat', icon: 'MessageCircle', label: 'Sofi', color: 'indigo' },
+                { id: 'wellness', icon: 'Wind', label: 'Calma', color: 'teal' },
+                { id: 'education', icon: 'BookOpen', label: 'Guía', color: 'rose' },
+            ];
+
+            const buttons = tabs.map(tab => `
+                <button 
+                    onclick="setState({ currentTab: '${tab.id}' })"
+                    class="flex flex-col items-center gap-1 transition-colors ${state.currentTab === tab.id ? 'text-' + tab.color + '-500' : 'text-slate-400'}"
+                >
+                    ${Icon(tab.icon, 24)}
+                    <span class="text-[10px] font-bold">${tab.label}</span>
+                </button>
+            `).join('');
+
+            return `
+                <div class="fixed bottom-0 w-full max-w-md bg-white border-t border-slate-100 px-6 py-4 flex justify-between items-center z-40">
+                    ${buttons}
+                </div>
+            `;
+        }
+
+        // --- RENDERIZACIÓN PRINCIPAL ---
+
+        function renderApp() {
+            const app = document.getElementById('app');
+
+            // 1. Manejo del estado de carga (FIX para el flicker)
+            if (state.isLoading) {
+                app.className = 'app-container flex items-center justify-center min-h-screen bg-rose-50';
+                app.innerHTML = `
+                    <div class="text-center animate-fade-in">
+                        <div class="w-12 h-12 border-4 border-rose-400 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+                        <p class="text-rose-500 font-semibold">Cargando tu espacio seguro...</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // 2. Renderizado normal después de la carga
+            
+            if (!state.isOnboarded) {
+                app.innerHTML = renderOnboarding();
+                app.className = 'app-container min-h-screen';
+                return;
+            }
+
+            // Standard App Layout
+            let contentHTML;
+            switch (state.currentTab) {
+                case 'home':
+                    contentHTML = renderDashboard();
+                    break;
+                case 'chat':
+                    contentHTML = renderChatAssistant();
+                    break;
+                case 'education':
+                    contentHTML = renderEducationHub();
+                    break;
+                case 'wellness':
+                    contentHTML = renderWellnessZone();
+                    break;
+                default:
+                    contentHTML = renderDashboard();
+            }
+
+            app.className = 'app-container';
+            app.innerHTML = `
+                <div class="content-area">
+                    ${contentHTML}
+                </div>
+                ${renderNavBar()}
+            `;
+
+            renderSOSButton();
+            renderEmergencyModal();
+            
+            // Si estábamos en la zona de calma y el ejercicio debería estar activo, lo reiniciamos
+            if (state.currentTab === 'wellness' && state.breathingActive) {
+                 // Llama a toggleBreathing para reiniciar el ciclo. Se llama a setState={breathingActive: true} pero se gestiona internamente
+                 toggleBreathing(); 
+            }
+        }
+
+        // --- INICIALIZACIÓN ---
+
+        function initApp() {
+            const savedUser = localStorage.getItem('sofiUser');
+            
+            // 1. Determina el estado inicial
+            if (savedUser) {
+                state.userData = JSON.parse(savedUser);
+                state.isOnboarded = true;
+            } else {
+                state.isOnboarded = false;
+            }
+            
+            // 2. Desactiva el estado de carga y fuerza el renderizado final (¡una sola vez!)
+            state.isLoading = false; 
+            renderApp();
+
+            // Asegura que el chat se desplace hacia abajo al inicio
+            if (state.currentTab === 'chat') {
+                setTimeout(scrollToBottom, 50);
+            }
+        }
+
+        // Renderiza el loader inmediatamente (ya que isLoading es true por defecto)
+        renderApp();
+        
+        // Inicia la aplicación (y desactiva el loader) después de que la ventana está lista
+        window.onload = initApp;
+    </script>
+</body>
+</html>
